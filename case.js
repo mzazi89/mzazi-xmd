@@ -21,6 +21,7 @@ const { logSystem } = require('./helper/logger.js'); // Adjust path as needed
 const { logIncomingMessage, logGroupCommand, logContentEnabled } = require("./lib/chatLogger");
 const { pingText, uptimeLabel } = require("./lib/pingText");
 const classicReply = require("./lib/classicReply");
+const catalogReply = require("./lib/catalogReply");
 
 // Every reply is a classic text message. The phone-screen cards (lib/mzaziPhoneMenu)
 // are a rich-response payload: phones draw them as a card that has to be opened,
@@ -2937,29 +2938,65 @@ const mzazireply = async (teks, opts = {}) => {
   const raw = String(teks || "").trim();
   const target = await outboundJid(sender);
   const botName = getBotName(botPhoneNum) || config.botName || "MZAZI XMD";
+  const item = typeof command === "string" && command ? `.${command}` : ".reply";
 
-  // Classic MZAZI house style, drawn out of characters: the heavy frame, the
-  // `┃` gutter, the labelled sections, the closing credit. It travels as an
-  // ordinary text message — the same shape the menus have always used — so it
-  // opens in place instead of arriving as a card that has to be downloaded.
+  // A catalog entry: the small rendered picture above, the entry text below.
+  // Plain text message parts — the picture is an ordinary image message, not a
+  // rich-response card — so the whole thing lands in place, already open.
   const framed = classicReply.frame(raw, {
     plain: !!opts.plain,
     botName,
     fancyName: fancyName(botName),
-    command: typeof command === "string" && command ? `.${command}` : "",
+    command: item,
     latency: Date.now() - startTime,
     uptime: uptimeLabel(process.uptime()),
   });
-  const text = framed || raw;
+
+  // The entry's picture, drawn per reply. `plain` replies (the pairing notice,
+  // the short acknowledgements) stay bare on purpose.
+  const catalogText = framed || raw;
+  let image = null;
+  if (!opts.plain) {
+    const firstLine = (raw.split("\n").find((l) => l.trim()) || item).replace(/[*_~`]/g, "").trim();
+    image = catalogReply.picture({
+      botPhoneNum,
+      botName,
+      item,
+      summary: firstLine.slice(0, 42),
+      footer: "mzazi.shop · " + botName,
+    });
+  }
+
+  // WhatsApp cuts captions at 1024 characters: a longer entry keeps its picture,
+  // then carries its text in the next bubble rather than arriving truncated.
+  const send = async () => {
+    if (!image) return mzazi.sendMessage(target, { text: catalogText }, { quoted: opts.quoted ?? m });
+    if (catalogText.length <= 1000) {
+      return mzazi.sendMessage(target, { image, caption: catalogText }, { quoted: opts.quoted ?? m });
+    }
+    await mzazi.sendMessage(target, { image }, {});
+    return mzazi.sendMessage(target, { text: catalogText }, { quoted: opts.quoted ?? m });
+  };
 
   try {
-    const sent = await mzazi.sendMessage(target, { text }, { quoted: opts.quoted ?? m });
+    const sent = await send();
     try {
-      fs.appendFileSync("./database/dispatch.log", JSON.stringify({ at: new Date().toISOString(), stage: "reply-ok", bot: botPhoneNum, cmd: command, to: String(target), via: framed ? "text+classic" : "text" }) + "\n");
+      fs.appendFileSync("./database/dispatch.log", JSON.stringify({ at: new Date().toISOString(), stage: "reply-ok", bot: botPhoneNum, cmd: command, to: String(target), via: image ? (catalogText.length <= 1000 ? "catalog+image" : "catalog+image+text") : framed ? "text+classic" : "text" }) + "\n");
     } catch (e) {}
     return sent;
   } catch (e) {
     console.log(`[reply] send failed: ${e.message}`);
+    // A picture that will not upload is not a reason to leave the customer
+    // without an answer: the same text goes out on its own.
+    if (image) {
+      try {
+        const sent = await mzazi.sendMessage(target, { text: framed || raw }, { quoted: opts.quoted ?? m });
+        try { fs.appendFileSync("./database/dispatch.log", JSON.stringify({ at: new Date().toISOString(), stage: "reply-ok", bot: botPhoneNum, cmd: command, to: String(target), via: "text+classic", note: "image failed" }) + "\n"); } catch (e1) {}
+        return sent;
+      } catch (e2) {
+        console.log(`[reply] text fallback failed: ${e2.message}`);
+      }
+    }
     try {
       fs.appendFileSync("./database/dispatch.log", JSON.stringify({ at: new Date().toISOString(), stage: "reply-error", bot: botPhoneNum, cmd: command, to: String(target), err: String(e.message || e) }) + "\n");
     } catch (err3) {}
