@@ -2927,107 +2927,22 @@ const __isStatusLine = (text) =>
 
 const mzazireply = async (teks, opts = {}) => {
   const text = String(teks || "").trim();
-  // The name .setbotname wrote for this number — botSettings.json is per
-  // session, so two bots on one server answer under their own names.
-  const botName = getBotName(botPhoneNum) || config.botName || "MZAZI XMD";
-
   const target = await outboundJid(sender);
-  const msgId = (m && m.key && m.key.id) || "";
-  const alreadyCarded = msgId ? __cardedMessages.has(msgId) : false;
-  const wantsCard = !opts.plain && !alreadyCarded && !__isStatusLine(text);
 
+  // Plain, direct message — on purpose.
+  //
+  // Every reply used to be wrapped in an AIRich "rich response": a product
+  // block with a press-to-see card, forwarded-newsletter context and an edit
+  // pass to bypass the download prompt. On phones that arrived as a media
+  // bubble reading "WhatsApp can't verify the security of this media — only
+  // download if you trust the sender", so even a three-line pong needed a
+  // Download tap before it could be read. A text message opens in place, in the
+  // same chat bubble as any other message, on every WhatsApp client.
   try {
-    const { AIRich } = require("./settings/MessageBuilderNew.js");
-    const aiRich = new AIRich(mzazi);
-
-    if (wantsCard) {
-      const cardImage = await cardImageFor(mzazi, botPhoneNum);
-
-    // ── Product block (the "hero" card at the top) ──
-      aiRich.addProduct({
-        title: fancyName(botName),
-        brand: "꙳͙͡༑ᐧ̤⌜𝐌͢𝐙ͮ𝐀𝐙𝐈 𝐓͢𝐄ͮ𝐂𝐇⌟꙳͙͡༑ᐧ",
-        price: "KES 300",
-        sale_price: "KES 200",
-        product_url: "https://wa.me/254741388986?text=Hello+MZAZI+TECH+I+want+to+order",
-        image_url: cardImage,
-        icon_url: cardImage,
-      });
-    }
-
-    // ── Body text (code fences stripped, same as the original) ──
-    if (text) {
-      const cleanText = text
-        .replace(/^```(?:javascript|js|jsx|node|nodejs|python)?\s*/i, "")
-        .replace(/\s*```$/i, "")
-        .trim();
-      aiRich.addText(cleanText);
-    }
-
-    if (wantsCard) {
-      // ── Sources (WhatsApp / Telegram / Channel / Website) ──
-      const brandThumb =
-        "https://raw.githubusercontent.com/raza-demut03/Tourl/main/uploads/1787770607235.jpg";
-      aiRich.addSource([
-        [brandThumb, "https://whatsapp.com/channel/0029Vb6q5Kd4cB7mZ5X9nI3e", "MZAZI Channel"],
-        [brandThumb, "https://wa.me/254741388986", "WhatsApp"],
-        [brandThumb, "https://t.me/mzazixmdbot", "Telegram"],
-        [brandThumb, "https://mzazi.shop", "Website"],
-      ]);
-    }
-
-    // ── Footer tip ──
-    aiRich.addTip(`© 2026 ${fancyName(botName)}`);
-
-    if (wantsCard) {
-      // ── Suggestion chips ──
-      aiRich.addSuggest([botName, "WhatsApp", "Website"]);
-    }
-
-    // ── Send ──
-    // includesUnifiedResponse must stay true: with it off the client is handed
-    // the raw GenAI blocks and prints "[UNSUPPORTED_TYPE …]" instead of a card.
-    await aiRich.send(target, {
-      quoted: opts.quoted ?? m,
-      bypassDownload: opts.bypassDownload ?? true,
-      includesUnifiedResponse: opts.includesUnifiedResponse ?? true,
-    });
-    try {
-      fs.appendFileSync("./database/dispatch.log", JSON.stringify({ at: new Date().toISOString(), stage: "reply-ok", bot: botPhoneNum, cmd: command, to: String(target), via: "card" }) + "\n");
-    } catch (e) {}
-
-    if (wantsCard && msgId) {
-      __cardedMessages.set(msgId, Date.now());
-      if (__cardedMessages.size > 200) {
-        const cutoff = Date.now() - 10 * 60 * 1000;
-        for (const [id, at] of __cardedMessages) if (at < cutoff) __cardedMessages.delete(id);
-      }
-    }
-    return;
-  } catch (e) {
-    // The card is presentation, the text is the message. A builder failure must
-    // never turn a working command into silence.
-    console.log(`[reply] rich card failed, falling back to text: ${e.message}`);
-    try {
-      fs.appendFileSync("./database/dispatch.log", JSON.stringify({ at: new Date().toISOString(), stage: "reply-card-error", bot: botPhoneNum, cmd: command, err: String(e.message || e) }) + "\n");
-    } catch (err2) {}
-  }
-
-  try {
-    const sent = await mzazi.sendMessage(target, {
-      text,
-      contextInfo: {
-        forwardingScore: 2,
-        isForwarded: true,
-        forwardedNewsletterMessageInfo: {
-          newsletterJid: "120363430368431358@newsletter",
-          newsletterName: botName,
-        },
-      },
-    });
+    const sent = await mzazi.sendMessage(target, { text }, { quoted: opts.quoted ?? m });
     try {
       fs.appendFileSync("./database/dispatch.log", JSON.stringify({ at: new Date().toISOString(), stage: "reply-ok", bot: botPhoneNum, cmd: command, to: String(target), via: "text" }) + "\n");
-    } catch (e1) {}
+    } catch (e) {}
     return sent;
   } catch (e) {
     console.log(`[reply] send failed: ${e.message}`);
