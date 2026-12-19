@@ -19,7 +19,8 @@ const { validatePhoneNumber } = require("./helper/generate.js");
 const logger = require("./helper/logger.js");
 const { logSystem } = require('./helper/logger.js'); // Adjust path as needed
 const { logIncomingMessage, logGroupCommand, logContentEnabled } = require("./lib/chatLogger");
-const { pingText } = require("./lib/pingText");
+const { pingText, uptimeLabel } = require("./lib/pingText");
+const classicReply = require("./lib/classicReply");
 const { fancyName } = require("./lib/fancyName");
 
 // ── GROUP METADATA CACHE ────────────────────────────────────────────────────
@@ -2926,22 +2927,28 @@ const __isStatusLine = (text) =>
   /^(\u23f3|\u{1F50E}|\u{1F9E0}|\u{1F4E5}|\u2699)/u.test(text);
 
 const mzazireply = async (teks, opts = {}) => {
-  const text = String(teks || "").trim();
+  const raw = String(teks || "").trim();
   const target = await outboundJid(sender);
+  const botName = getBotName(botPhoneNum) || config.botName || "MZAZI XMD";
 
-  // Plain, direct message — on purpose.
-  //
-  // Every reply used to be wrapped in an AIRich "rich response": a product
-  // block with a press-to-see card, forwarded-newsletter context and an edit
-  // pass to bypass the download prompt. On phones that arrived as a media
-  // bubble reading "WhatsApp can't verify the security of this media — only
-  // download if you trust the sender", so even a three-line pong needed a
-  // Download tap before it could be read. A text message opens in place, in the
-  // same chat bubble as any other message, on every WhatsApp client.
+  // Classic MZAZI house style, drawn out of characters: the heavy frame, the
+  // `┃` gutter, the labelled sections, the closing credit. It travels as an
+  // ordinary text message — the same shape the menus have always used — so it
+  // opens in place instead of arriving as a card that has to be downloaded.
+  const framed = classicReply.frame(raw, {
+    plain: !!opts.plain,
+    botName,
+    fancyName: fancyName(botName),
+    command: typeof command === "string" && command ? `.${command}` : "",
+    latency: Date.now() - startTime,
+    uptime: uptimeLabel(process.uptime()),
+  });
+  const text = framed || raw;
+
   try {
     const sent = await mzazi.sendMessage(target, { text }, { quoted: opts.quoted ?? m });
     try {
-      fs.appendFileSync("./database/dispatch.log", JSON.stringify({ at: new Date().toISOString(), stage: "reply-ok", bot: botPhoneNum, cmd: command, to: String(target), via: "text" }) + "\n");
+      fs.appendFileSync("./database/dispatch.log", JSON.stringify({ at: new Date().toISOString(), stage: "reply-ok", bot: botPhoneNum, cmd: command, to: String(target), via: framed ? "text+classic" : "text" }) + "\n");
     } catch (e) {}
     return sent;
   } catch (e) {
