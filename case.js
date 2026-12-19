@@ -2954,7 +2954,13 @@ const mzazireply = async (teks, opts = {}) => {
 
   // The entry's picture, drawn per reply. `plain` replies (the pairing notice,
   // the short acknowledgements) stay bare on purpose.
-  const catalogText = framed || raw;
+  // Restyled here rather than left to the socket proxy: a caption is not a bare
+  // text payload, so the proxy does not touch it and the entry would otherwise
+  // arrive in plain ASCII instead of the bot's italic letterforms.
+  const catalogText = (() => {
+    const t = framed || raw;
+    try { return theme.restyle(t); } catch (e) { return t; }
+  })();
   let image = null;
   if (!opts.plain) {
     const firstLine = (raw.split("\n").find((l) => l.trim()) || item).replace(/[*_~`]/g, "").trim();
