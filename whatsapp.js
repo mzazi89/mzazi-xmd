@@ -427,6 +427,9 @@ MZAZI XMD • Mzazi Engine v1.0.0
       // below stays as the fallback so a refused payload never means silence.
       try {
         let htmlSent = false;
+        // Classic text notice, not the phone-screen card: the card is a rich
+        // response that some clients show as a bubble that must be opened.
+        if (process.env.CLASSIC_REPLIES_ONLY !== "0") {
         try {
           const connectCard = require("./lib/mzaziPhoneMenu");
           const card = await connectCard.sendConnect(conn, `${phoneNumber}@s.whatsapp.net`, {
@@ -450,8 +453,9 @@ MZAZI XMD • Mzazi Engine v1.0.0
         } catch (e) {
           console.log("[connect] html card unavailable —", e.message);
         }
+        }
 
-        if (!htmlSent && imageBuffer) {
+        if (!htmlSent && imageBuffer && process.env.CLASSIC_REPLIES_ONLY === "0") {
           await conn.sendMessage(`${phoneNumber}@s.whatsapp.net`, {
             image: imageBuffer,
             caption: connectionMsg.trim()

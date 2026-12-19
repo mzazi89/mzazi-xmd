@@ -21,6 +21,13 @@ const { logSystem } = require('./helper/logger.js'); // Adjust path as needed
 const { logIncomingMessage, logGroupCommand, logContentEnabled } = require("./lib/chatLogger");
 const { pingText, uptimeLabel } = require("./lib/pingText");
 const classicReply = require("./lib/classicReply");
+
+// Every reply is a classic text message. The phone-screen cards (lib/mzaziPhoneMenu)
+// are a rich-response payload: phones draw them as a card that has to be opened,
+// and some clients show the media bubble "can't verify the security of this media"
+// instead. The classic text menus below cover the same ground in characters.
+// Set CLASSIC_REPLIES_ONLY=0 to bring the card attempts back.
+const CLASSIC_REPLIES_ONLY = process.env.CLASSIC_REPLIES_ONLY !== "0";
 const { fancyName } = require("./lib/fancyName");
 
 // ── GROUP METADATA CACHE ────────────────────────────────────────────────────
@@ -5912,7 +5919,7 @@ mzazireply.plain = (teks, opts = {}) => mzazireply(teks, { ...opts, plain: true 
           // Same idea as .menu: an animated document instead of the plain text
           // card. If the primitive is refused, the stored .repo body still runs
           // below, so the command keeps working on old clients.
-          if (command === "repo") {
+          if (command === "repo" && !CLASSIC_REPLIES_ONLY) {
             let repoCard = null;
             try {
               repoCard = require("./lib/mzaziPhoneMenu");
@@ -5939,7 +5946,7 @@ mzazireply.plain = (teks, opts = {}) => mzazireply(teks, { ...opts, plain: true 
           // because the stored `menu6` body is a 3-45KB text card with unfilled
           // placeholders. If the client refuses the payload, execution falls
           // through to the stored body exactly as before, so .menu never breaks.
-          if (command === "menu") {
+          if (command === "menu" && !CLASSIC_REPLIES_ONLY) {
             let phone = null;
             try {
               phone = require("./lib/mzaziPhoneMenu");
