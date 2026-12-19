@@ -5915,6 +5915,33 @@ mzazireply.plain = (teks, opts = {}) => mzazireply(teks, { ...opts, plain: true 
             return;
           }
 
+          // ── .repo / .menu → the classic text cards ──────────────────────
+          // The card renderers below stay available behind CLASSIC_REPLIES_ONLY=0,
+          // but by default both commands answer in the house frame: .repo as a
+          // plain repository card, .menu as the built-in general menu (the stored
+          // menu6 row is the old placeholder body, not something to fall back to).
+          if (CLASSIC_REPLIES_ONLY && command === "repo") {
+            return mzazireply(
+              "📦 *MZAZI XMD · REPOSITORY*\n\n" +
+              "🧩 *GitHub:* github.com/mzazi89/mzazi-xmd\n" +
+              "🌐 *Store:* mzazi.shop\n" +
+              "👑 *Owner:* MZAZI TECH INC\n\n" +
+              "_MZAZI TECH · still here_ 👋"
+            );
+          }
+
+          if (CLASSIC_REPLIES_ONLY && command === "menu") {
+            const general = menus.renderMenu("generalmenu", {
+              botName: fancyName(botName),
+              prefix,
+              ping: Date.now() - startTime,
+            });
+            if (general) {
+              console.log("[menus] menu: classic general menu sent");
+              return mzazireply(general);
+            }
+          }
+
           // ── .repo → the browser clip ────────────────────────────────────
           // Same idea as .menu: an animated document instead of the plain text
           // card. If the primitive is refused, the stored .repo body still runs
