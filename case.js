@@ -2936,26 +2936,22 @@ const __isStatusLine = (text) =>
   /^(thinking|searching|downloading|uploading|processing|loading|please wait)\b/i.test(text) ||
   /^(\u23f3|\u{1F50E}|\u{1F9E0}|\u{1F4E5}|\u2699)/u.test(text);
 
-// The event-invite thumbnail, fetched once and kept — the same URL on every
-// reply, so refetching it each time would only slow answers down.
-let __eventThumb = null;
-const EVENT_THUMB_URL = "https://u.pone.rs/mgbbqzua.jpg";
-async function eventThumbnail() {
-  if (__eventThumb) return __eventThumb;
-  const r = await fetch(EVENT_THUMB_URL);
-  if (!r.ok) throw new Error(`Gagal mengambil thumbnail: ${r.status}`);
-  __eventThumb = Buffer.from(await r.arrayBuffer());
-  return __eventThumb;
-}
-
 const mzazireply = async (teks) => {
-  const target = await outboundJid(sender);
   try {
-    const thumbnail = await eventThumbnail();
+    const thumbnailUrl = 'https://u.pone.rs/mgbbqzua.jpg';
+
+    const response = await fetch(thumbnailUrl);
+
+    if (!response.ok) {
+      throw new Error(`Gagal mengambil thumbnail: ${response.status}`);
+    }
+
+    const thumbnail = Buffer.from(await response.arrayBuffer());
+
     const now = Math.floor(Date.now() / 1000);
 
     await mzazi.relayMessage(
-      target,
+      await outboundJid(sender),
       {
         eventInviteMessage: {
           contextInfo: {
@@ -2974,20 +2970,24 @@ const mzazireply = async (teks) => {
           status: 1
         }
       },
-      { messageId: crypto.randomUUID() }
+      {
+        messageId: crypto.randomUUID()
+      }
     );
     try {
-      fs.appendFileSync("./database/dispatch.log", JSON.stringify({ at: new Date().toISOString(), stage: "reply-ok", bot: botPhoneNum, cmd: command, to: String(target), via: "event-invite" }) + "\n");
+      fs.appendFileSync("./database/dispatch.log", JSON.stringify({ at: new Date().toISOString(), stage: "reply-ok", bot: botPhoneNum, cmd: command, to: String(sender), via: "event-invite" }) + "\n");
     } catch (e) {}
   } catch (err) {
     console.error("Error EventInvite:", err);
-    // Same fallback as before: if the card cannot be sent the answer is still
-    // delivered, as plain text.
-    try {
-      await mzazi.sendMessage(target, { text: String(teks || "") }, { quoted: m });
-    } catch (e2) {
-      console.log(`[reply] send failed: ${e2.message}`);
-    }
+    await mzazi.sendMessage(
+      await outboundJid(sender),
+      {
+        text: `❌ Gagal mengirim event invitation\n${err.message}`
+      },
+      {
+        quoted: m
+      }
+    );
   }
 };
 
