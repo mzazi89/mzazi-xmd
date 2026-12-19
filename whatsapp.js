@@ -301,6 +301,20 @@ async function handleStatusMessage(conn, m, phoneNumber) {
   }
 }
 
+// Fill in the owner of a device record that was created before the owner was
+// known — a leftover folder adopted at boot, or a pairing that finished in
+// another process. Without it the record stays unowned and the person who
+// paired the number is later told "not linked to your account" when they try
+// to delete it.
+function adoptOwner(entry, phoneNumber, telegramUserId) {
+  if (!entry) return;
+  if (!entry.userId && telegramUserId) entry.userId = telegramUserId;
+  if (entry.orphan) {
+    delete entry.orphan;
+    entry.profile = profiles.takePendingProfile(phoneNumber) || profiles.forUser(telegramUserId);
+  }
+}
+
 // ================== MAIN CONNECTION LOGIC ==================
 async function connectToWhatsApp(phoneNumber, telegramUserId) {
   const {
@@ -360,6 +374,7 @@ async function connectToWhatsApp(phoneNumber, telegramUserId) {
       const existing = sessions.find(s => s.number === phoneNumber);
       if (existing) {
         existing.active = true;
+        adoptOwner(existing, phoneNumber, telegramUserId);
       } else {
         sessions.push({
           number: phoneNumber,
@@ -738,6 +753,25 @@ async function requestPairingCode(phoneNumber, telegramUserId, options = {}) {
 
   conn.ev.on("creds.update", saveCreds);
 
+  // Pairing finished on the phone: WhatsApp flips creds.registered when the
+  // primary device accepts the code. This socket authenticated BEFORE that, as
+  // an unregistered companion, so it never logs in by itself — it stayed
+  // registered and disconnected: the session never appeared in paired.json or
+  // in activeSessions, the website's device list stayed empty, and every later
+  // attempt was refused with "already registered". Hand the credentials to a
+  // normal connection, which is the one that opens the session.
+  let handedOver = false;
+  conn.ev.on("creds.update", () => {
+    if (handedOver || !conn.authState.creds.registered) return;
+    handedOver = true;
+    try { conn.end(); } catch (e) {}
+    setTimeout(() => {
+      connectToWhatsApp(phoneNumber, telegramUserId).catch((e) =>
+        console.error(`[!] Could not open ${phoneNumber} after pairing: ${e.message}`)
+      );
+    }, 1200);
+  });
+
   conn.ev.on("connection.update", async (update) => {
     const { connection, lastDisconnect } = update;
     updateSessionTelemetry(phoneNumber, update);
@@ -747,6 +781,7 @@ async function requestPairingCode(phoneNumber, telegramUserId, options = {}) {
       const existing = sessions.find(s => s.number === phoneNumber);
       if (existing) {
         existing.active = true;
+        adoptOwner(existing, phoneNumber, telegramUserId);
       } else {
         sessions.push({
           number: phoneNumber,
@@ -792,6 +827,9 @@ async function requestPairingCode(phoneNumber, telegramUserId, options = {}) {
         }
       });
     } else if (connection === "close") {
+      // A finished pairing is picked up by the handover above; reconnecting
+      // from here as well would open two sockets on the same credentials.
+      if (handedOver) return;
       const shouldReconnect = lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut;
       if (shouldReconnect) {
         connectToWhatsApp(phoneNumber, telegramUserId);
@@ -836,10 +874,16 @@ async function loadExistingSessions() {
   let sessions = loadJSON("./database/paired.json", []);
   for (const folder of sessionFolders) {
     if (!sessions.find(s => s.number === folder)) {
+      // A folder with no paired.json entry is a session that never finished
+      // pairing. Record it as unowned instead of handing it to the Telegram
+      // owner: the person who actually paired it must be able to delete it, and
+      // the owner id this used to write made every delete from the website
+      // answer "This number is not linked to your account".
       sessions.push({
         number: folder,
-        userId: config.telegramOwner,
+        userId: null,
         active: true,
+        orphan: true,
         createdAt: Date.now()
       });
     }
