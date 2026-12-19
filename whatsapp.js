@@ -831,14 +831,23 @@ async function requestPairingCode(phoneNumber, telegramUserId, options = {}) {
       });
     } else if (connection === "close") {
       const code = lastDisconnect?.error?.output?.statusCode;
-      const shouldReconnect = code !== DisconnectReason.loggedOut;
+      const registered = Boolean(conn.authState.creds.registered);
       // 515 is "restart required": WhatsApp's signal that the pairing (or a
       // login) completed and the socket must be reopened with the new creds.
-      console.log(`[i] ${phoneNumber} pairing socket closed (code ${code ?? "?"})${shouldReconnect ? " — reconnecting" : " — logged out"}`);
+      // A code that was never entered (408 — the pairing window ran out) is not
+      // worth reconnecting: the credentials are half-paired and every login
+      // with them is refused as logged out. Drop the folder so the number can
+      // be paired again cleanly.
+      const gaveUpUnpaired = !registered && code === 408;
+      const shouldReconnect = code !== DisconnectReason.loggedOut && !gaveUpUnpaired;
+      console.log(`[i] ${phoneNumber} pairing socket closed (code ${code ?? "?"})${shouldReconnect ? " — reconnecting" : " — not reconnecting"}`);
       if (shouldReconnect) {
-        connectToWhatsApp(phoneNumber, telegramUserId);
+        setTimeout(() => connectToWhatsApp(phoneNumber, telegramUserId), code === 515 ? 1500 : 0);
       } else {
         activeSessions.delete(phoneNumber);
+        if (gaveUpUnpaired) {
+          try { fs.rmSync(`./database/sessions/${phoneNumber}`, { recursive: true, force: true }); } catch (e) {}
+        }
       }
     }
   });
