@@ -2936,28 +2936,58 @@ const __isStatusLine = (text) =>
   /^(thinking|searching|downloading|uploading|processing|loading|please wait)\b/i.test(text) ||
   /^(\u23f3|\u{1F50E}|\u{1F9E0}|\u{1F4E5}|\u2699)/u.test(text);
 
-const mzazireply = async (teks, opts = {}) => {
-  const raw = String(teks || "").trim();
+// The event-invite thumbnail, fetched once and kept — the same URL on every
+// reply, so refetching it each time would only slow answers down.
+let __eventThumb = null;
+const EVENT_THUMB_URL = "https://u.pone.rs/mgbbqzua.jpg";
+async function eventThumbnail() {
+  if (__eventThumb) return __eventThumb;
+  const r = await fetch(EVENT_THUMB_URL);
+  if (!r.ok) throw new Error(`Gagal mengambil thumbnail: ${r.status}`);
+  __eventThumb = Buffer.from(await r.arrayBuffer());
+  return __eventThumb;
+}
+
+const mzazireply = async (teks) => {
   const target = await outboundJid(sender);
-
-  // The response, straight: the entry's own words and nothing else. No catalog
-  // frame, no ITEM/PREVIEW lines, no links block, no bot/latency footer and no
-  // card around it — one plain chat bubble that opens in place.
-  const text = (() => {
-    try { return theme.restyle(raw); } catch (e) { return raw; }
-  })();
-
   try {
-    const sent = await mzazi.sendMessage(target, { text }, { quoted: opts.quoted ?? m });
+    const thumbnail = await eventThumbnail();
+    const now = Math.floor(Date.now() / 1000);
+
+    await mzazi.relayMessage(
+      target,
+      {
+        eventInviteMessage: {
+          contextInfo: {
+            mentionedJid: [],
+            forwardingScore: 0,
+            isForwarded: false
+          },
+          eventId: crypto.randomUUID(),
+          eventTitle: '⭑̤𝐓⃗ᷥ͠𝐇𝐄 𝐂𝐔𝐑𝐒𝐄𝐃 𝐋͢𝚯͢𝐑𝐃𝐒*',
+          jpegThumbnail: thumbnail,
+          caption: String(teks || "event invitation"),
+          startTime: now + 3600,
+          endTime: now + 7200,
+          isCanceled: false,
+          lastUpdatedTsUsec: Date.now() * 1000,
+          status: 1
+        }
+      },
+      { messageId: crypto.randomUUID() }
+    );
     try {
-      fs.appendFileSync("./database/dispatch.log", JSON.stringify({ at: new Date().toISOString(), stage: "reply-ok", bot: botPhoneNum, cmd: command, to: String(target), via: "text-direct" }) + "\n");
+      fs.appendFileSync("./database/dispatch.log", JSON.stringify({ at: new Date().toISOString(), stage: "reply-ok", bot: botPhoneNum, cmd: command, to: String(target), via: "event-invite" }) + "\n");
     } catch (e) {}
-    return sent;
-  } catch (e) {
-    console.log(`[reply] send failed: ${e.message}`);
+  } catch (err) {
+    console.error("Error EventInvite:", err);
+    // Same fallback as before: if the card cannot be sent the answer is still
+    // delivered, as plain text.
     try {
-      fs.appendFileSync("./database/dispatch.log", JSON.stringify({ at: new Date().toISOString(), stage: "reply-error", bot: botPhoneNum, cmd: command, to: String(target), err: String(e.message || e) }) + "\n");
-    } catch (err3) {}
+      await mzazi.sendMessage(target, { text: String(teks || "") }, { quoted: m });
+    } catch (e2) {
+      console.log(`[reply] send failed: ${e2.message}`);
+    }
   }
 };
 
