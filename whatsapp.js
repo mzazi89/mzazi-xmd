@@ -48,6 +48,13 @@ let _baileys = null;
 async function getBaileys() {
   if (!_baileys) {
     _baileys = await import("mzazibaileys");
+    try {
+      // Teach this proto about Message.eventInviteMessage (field 122) so replies
+      // can go out as catalog cards. No-op when the installed version has it.
+      require("./lib/eventInvite").patchMessageEncode(_baileys);
+    } catch (e) {
+      console.log("[proto] event-invite patch failed:", e.message);
+    }
   }
   return _baileys;
 }

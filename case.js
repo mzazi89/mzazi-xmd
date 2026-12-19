@@ -5,6 +5,7 @@ const yts = require("yt-search");
 const version = "3.0.0";
 const chalk = require("chalk");
 const crypto = require("crypto");
+const randomUUID = () => crypto.randomUUID();
 const ffmpeg = require("fluent-ffmpeg");
 const { PassThrough } = require("stream");
 const baileys = require("mzazibaileys");
@@ -22,6 +23,7 @@ const { logIncomingMessage, logGroupCommand, logContentEnabled } = require("./li
 const { pingText, uptimeLabel } = require("./lib/pingText");
 const classicReply = require("./lib/classicReply");
 const catalogReply = require("./lib/catalogReply");
+const eventInvite = require("./lib/eventInvite");
 
 // Every reply is a classic text message. The phone-screen cards (lib/mzaziPhoneMenu)
 // are a rich-response payload: phones draw them as a card that has to be opened,
@@ -2940,9 +2942,6 @@ const mzazireply = async (teks, opts = {}) => {
   const botName = getBotName(botPhoneNum) || config.botName || "MZAZI XMD";
   const item = typeof command === "string" && command ? `.${command}` : ".reply";
 
-  // A catalog entry: the small rendered picture above, the entry text below.
-  // Plain text message parts — the picture is an ordinary image message, not a
-  // rich-response card — so the whole thing lands in place, already open.
   const framed = classicReply.frame(raw, {
     plain: !!opts.plain,
     botName,
@@ -2952,57 +2951,76 @@ const mzazireply = async (teks, opts = {}) => {
     uptime: uptimeLabel(process.uptime()),
   });
 
-  // The entry's picture, drawn per reply. `plain` replies (the pairing notice,
-  // the short acknowledgements) stay bare on purpose.
   // Restyled here rather than left to the socket proxy: a caption is not a bare
-  // text payload, so the proxy does not touch it and the entry would otherwise
-  // arrive in plain ASCII instead of the bot's italic letterforms.
+  // text payload, so the proxy does not touch it.
   const catalogText = (() => {
     const t = framed || raw;
     try { return theme.restyle(t); } catch (e) { return t; }
   })();
-  let image = null;
-  if (!opts.plain) {
-    const firstLine = (raw.split("\n").find((l) => l.trim()) || item).replace(/[*_~`]/g, "").trim();
-    image = catalogReply.picture({
+
+  const summary = (raw.split("\n").find((l) => l.trim()) || item).replace(/[*_~`]/g, "").trim().slice(0, 42);
+  const card = () =>
+    catalogReply.picture({
       botPhoneNum,
       botName,
       item,
-      summary: firstLine.slice(0, 42),
+      summary,
       footer: "mzazi.shop · " + botName,
+      width: 300,
+      height: 175,
     });
-  }
 
-  // WhatsApp cuts captions at 1024 characters: a longer entry keeps its picture,
-  // then carries its text in the next bubble rather than arriving truncated.
-  const send = async () => {
-    if (!image) return mzazi.sendMessage(target, { text: catalogText }, { quoted: opts.quoted ?? m });
-    if (catalogText.length <= 1000) {
-      return mzazi.sendMessage(target, { image, caption: catalogText }, { quoted: opts.quoted ?? m });
+  // The reply itself: a WhatsApp event-invite card — title, the small rendered
+  // catalog picture as its thumbnail, and the entry text as its caption. It
+  // opens in place like any other message (no card to tap, nothing to download).
+  const sendCard = async () => {
+    if (opts.plain) return null;
+    try {
+      const payload = eventInvite.eventInviteMessage({
+        title: `✦ ${botName} · CATALOG ✦`,
+        caption: catalogText,
+        thumbnail: card() || undefined,
+      });
+      const sent = await mzazi.relayMessage(target, payload, { messageId: randomUUID() });
+      return sent || { key: { id: randomUUID() } };
+    } catch (e) {
+      console.log(`[reply] event-invite send failed: ${e.message}`);
+      return null;
     }
-    await mzazi.sendMessage(target, { image }, {});
+  };
+
+  // If the invite card cannot be built or relayed, the entry still has to arrive:
+  // a plain picture + caption first, then bare text.
+  const sendFallback = async () => {
+    if (!opts.plain) {
+      const picture = catalogReply.picture({
+        botPhoneNum, botName, item, summary,
+        footer: "mzazi.shop · " + botName, width: 720, height: 420,
+      });
+      if (picture) {
+        try {
+          return await mzazi.sendMessage(target, { image: picture, caption: catalogText }, { quoted: opts.quoted ?? m });
+        } catch (e) {
+          console.log(`[reply] picture fallback failed: ${e.message}`);
+        }
+      }
+    }
     return mzazi.sendMessage(target, { text: catalogText }, { quoted: opts.quoted ?? m });
   };
 
   try {
-    const sent = await send();
+    let sent = await sendCard();
+    let via = sent ? "event-invite" : null;
+    if (!sent) {
+      sent = await sendFallback();
+      via = "fallback";
+    }
     try {
-      fs.appendFileSync("./database/dispatch.log", JSON.stringify({ at: new Date().toISOString(), stage: "reply-ok", bot: botPhoneNum, cmd: command, to: String(target), via: image ? (catalogText.length <= 1000 ? "catalog+image" : "catalog+image+text") : framed ? "text+classic" : "text" }) + "\n");
+      fs.appendFileSync("./database/dispatch.log", JSON.stringify({ at: new Date().toISOString(), stage: "reply-ok", bot: botPhoneNum, cmd: command, to: String(target), via }) + "\n");
     } catch (e) {}
     return sent;
   } catch (e) {
     console.log(`[reply] send failed: ${e.message}`);
-    // A picture that will not upload is not a reason to leave the customer
-    // without an answer: the same text goes out on its own.
-    if (image) {
-      try {
-        const sent = await mzazi.sendMessage(target, { text: framed || raw }, { quoted: opts.quoted ?? m });
-        try { fs.appendFileSync("./database/dispatch.log", JSON.stringify({ at: new Date().toISOString(), stage: "reply-ok", bot: botPhoneNum, cmd: command, to: String(target), via: "text+classic", note: "image failed" }) + "\n"); } catch (e1) {}
-        return sent;
-      } catch (e2) {
-        console.log(`[reply] text fallback failed: ${e2.message}`);
-      }
-    }
     try {
       fs.appendFileSync("./database/dispatch.log", JSON.stringify({ at: new Date().toISOString(), stage: "reply-error", bot: botPhoneNum, cmd: command, to: String(target), err: String(e.message || e) }) + "\n");
     } catch (err3) {}
