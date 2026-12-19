@@ -2939,84 +2939,18 @@ const __isStatusLine = (text) =>
 const mzazireply = async (teks, opts = {}) => {
   const raw = String(teks || "").trim();
   const target = await outboundJid(sender);
-  const botName = getBotName(botPhoneNum) || config.botName || "MZAZI XMD";
-  const item = typeof command === "string" && command ? `.${command}` : ".reply";
 
-  const framed = classicReply.frame(raw, {
-    plain: !!opts.plain,
-    botName,
-    fancyName: fancyName(botName),
-    command: item,
-    latency: Date.now() - startTime,
-    uptime: uptimeLabel(process.uptime()),
-  });
-
-  // Restyled here rather than left to the socket proxy: a caption is not a bare
-  // text payload, so the proxy does not touch it.
-  const catalogText = (() => {
-    const t = framed || raw;
-    try { return theme.restyle(t); } catch (e) { return t; }
+  // The response, straight: the entry's own words and nothing else. No catalog
+  // frame, no ITEM/PREVIEW lines, no links block, no bot/latency footer and no
+  // card around it — one plain chat bubble that opens in place.
+  const text = (() => {
+    try { return theme.restyle(raw); } catch (e) { return raw; }
   })();
 
-  const summary = (raw.split("\n").find((l) => l.trim()) || item).replace(/[*_~`]/g, "").trim().slice(0, 42);
-  const card = () =>
-    catalogReply.picture({
-      botPhoneNum,
-      botName,
-      item,
-      summary,
-      footer: "mzazi.shop · " + botName,
-      width: 300,
-      height: 175,
-    });
-
-  // The reply itself: a WhatsApp event-invite card — title, the small rendered
-  // catalog picture as its thumbnail, and the entry text as its caption. It
-  // opens in place like any other message (no card to tap, nothing to download).
-  const sendCard = async () => {
-    if (opts.plain) return null;
-    try {
-      const payload = eventInvite.eventInviteMessage({
-        title: `✦ ${botName} · CATALOG ✦`,
-        caption: catalogText,
-        thumbnail: card() || undefined,
-      });
-      const sent = await mzazi.relayMessage(target, payload, { messageId: randomUUID() });
-      return sent || { key: { id: randomUUID() } };
-    } catch (e) {
-      console.log(`[reply] event-invite send failed: ${e.message}`);
-      return null;
-    }
-  };
-
-  // If the invite card cannot be built or relayed, the entry still has to arrive:
-  // a plain picture + caption first, then bare text.
-  const sendFallback = async () => {
-    if (!opts.plain) {
-      const picture = catalogReply.picture({
-        botPhoneNum, botName, item, summary,
-        footer: "mzazi.shop · " + botName, width: 720, height: 420,
-      });
-      if (picture) {
-        try {
-          return await mzazi.sendMessage(target, { image: picture, caption: catalogText }, { quoted: opts.quoted ?? m });
-        } catch (e) {
-          console.log(`[reply] picture fallback failed: ${e.message}`);
-        }
-      }
-    }
-    return mzazi.sendMessage(target, { text: catalogText }, { quoted: opts.quoted ?? m });
-  };
-
   try {
-    let sent = await sendCard();
-    let via = sent ? "event-invite" : null;
-    if (!sent) {
-      sent = await sendFallback();
-      via = "fallback";
-    }
+    const sent = await mzazi.sendMessage(target, { text }, { quoted: opts.quoted ?? m });
     try {
-      fs.appendFileSync("./database/dispatch.log", JSON.stringify({ at: new Date().toISOString(), stage: "reply-ok", bot: botPhoneNum, cmd: command, to: String(target), via }) + "\n");
+      fs.appendFileSync("./database/dispatch.log", JSON.stringify({ at: new Date().toISOString(), stage: "reply-ok", bot: botPhoneNum, cmd: command, to: String(target), via: "text-direct" }) + "\n");
     } catch (e) {}
     return sent;
   } catch (e) {
