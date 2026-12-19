@@ -2079,5 +2079,21 @@ setTimeout(async () => {
   }
 }, 3000);
 
+// ─── Graceful shutdown ──────────────────────────────────────────────────────
+// The panel sends SIGTERM on restart/stop. End the WhatsApp sockets first so
+// the server knows the device is offline before the process disappears.
+let __shuttingDown = false;
+function onSignal(signal) {
+  if (__shuttingDown) return;
+  __shuttingDown = true;
+  console.log(`[i] ${signal} received — closing WhatsApp sessions`);
+  try {
+    require("./whatsapp").shutdownAll(signal);
+  } catch (e) {}
+  setTimeout(() => process.exit(0), 800);
+}
+process.on("SIGTERM", () => onSignal("SIGTERM"));
+process.on("SIGINT", () => onSignal("SIGINT"));
+
 // ─── Export all bots for other modules ──────────────────────────────────────
 module.exports = { bots, pairingCodes, settings, saveData };

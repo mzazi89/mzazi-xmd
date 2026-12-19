@@ -14,6 +14,24 @@ const config = require("./settings");
 const msgRetryCounterCache = new NodeCache();
 const activeSessions = new Map();
 
+// Set when the process is being stopped on purpose (panel restart, stop). The
+// close handlers check it so a deliberate shutdown does not look like a dropped
+// connection and trigger a reconnect while the process is going away.
+let shuttingDown = false;
+
+// Close every socket the way WhatsApp expects before the process exits: the
+// server is told the device went offline, and Baileys can finish writing key
+// state. Without this the panel's SIGTERM leaves WhatsApp routing messages to a
+// socket that no longer exists — which is what made the bot go quiet after
+// every redeploy.
+function shutdownAll(reason = "shutdown") {
+  shuttingDown = true;
+  for (const [, conn] of activeSessions) {
+    try { conn.end(new Error(reason)); } catch (e) {}
+  }
+  activeSessions.clear();
+}
+
 // Per-session telemetry (online / battery / charging / lastSeen) reported to
 // the website through bot_status.devices_meta. Battery + plugged are captured
 // defensively from connection.update — if the Baileys build ever delivers them
@@ -360,6 +378,7 @@ async function connectToWhatsApp(phoneNumber, telegramUserId) {
     updateSessionTelemetry(phoneNumber, update);
 
     if (connection === "close") {
+      if (shuttingDown) return;
       const closeCode = lastDisconnect?.error?.output?.statusCode;
       const shouldReconnect = closeCode !== DisconnectReason.loggedOut;
       console.log(`[i] ${phoneNumber} closed (code ${closeCode ?? "?"})${shouldReconnect ? "" : " — logged out"}`);
@@ -841,6 +860,7 @@ async function requestPairingCode(phoneNumber, telegramUserId, options = {}) {
         }
       });
     } else if (connection === "close") {
+      if (shuttingDown) return;
       const code = lastDisconnect?.error?.output?.statusCode;
       const registered = Boolean(conn.authState.creds.registered);
       // 515 is "restart required": WhatsApp's signal that the pairing (or a
@@ -938,5 +958,6 @@ module.exports = {
   requestPairingCode,
   activeSessions,
   sessionTelemetry,
-  loadExistingSessions
+  loadExistingSessions,
+  shutdownAll
 };
