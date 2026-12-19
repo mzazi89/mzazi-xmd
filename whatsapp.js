@@ -335,7 +335,7 @@ async function connectToWhatsApp(phoneNumber, telegramUserId) {
 
   const conn = makeWASocket({
     version,
-    logger: pino({ level: "silent" }),
+    logger: pino({ level: process.env.BAILEYS_LOG_LEVEL || "silent" }),
     printQRInTerminal: false,
     browser: ["Ubuntu", "Brave", "1.65.0"],
     auth: {
@@ -353,7 +353,9 @@ async function connectToWhatsApp(phoneNumber, telegramUserId) {
     updateSessionTelemetry(phoneNumber, update);
 
     if (connection === "close") {
-      const shouldReconnect = lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut;
+      const closeCode = lastDisconnect?.error?.output?.statusCode;
+      const shouldReconnect = closeCode !== DisconnectReason.loggedOut;
+      console.log(`[i] ${phoneNumber} closed (code ${closeCode ?? "?"})${shouldReconnect ? "" : " — logged out"}`);
       if (shouldReconnect) {
         console.log(`[..] Reconnecting ${phoneNumber}...`);
         connectToWhatsApp(phoneNumber, telegramUserId);
@@ -739,7 +741,7 @@ async function requestPairingCode(phoneNumber, telegramUserId, options = {}) {
 
   const conn = makeWASocket({
     version,
-    logger: pino({ level: "silent" }),
+    logger: pino({ level: process.env.BAILEYS_LOG_LEVEL || "silent" }),
     printQRInTerminal: false,
     browser: ["Mac", "Chrome", "20.0.00"],
     auth: {
@@ -753,23 +755,24 @@ async function requestPairingCode(phoneNumber, telegramUserId, options = {}) {
 
   conn.ev.on("creds.update", saveCreds);
 
-  // Pairing finished on the phone: WhatsApp flips creds.registered when the
-  // primary device accepts the code. This socket authenticated BEFORE that, as
-  // an unregistered companion, so it never logs in by itself — it stayed
-  // registered and disconnected: the session never appeared in paired.json or
-  // in activeSessions, the website's device list stayed empty, and every later
-  // attempt was refused with "already registered". Hand the credentials to a
-  // normal connection, which is the one that opens the session.
-  let handedOver = false;
+  // Pairing on the phone happens in three steps, and the bot has to sit still
+  // for all of them: the phone accepts the code, WhatsApp sends pair-success
+  // (which is what assigns the device jid this session logs in with), then the
+  // server closes the socket with 515 "restart" and expects a reconnect.
+  //
+  // Closing or reconnecting on the first step kills the socket before
+  // pair-success can arrive: the credentials stay half-written (no device jid),
+  // the phone says the link failed and every login after that is refused. So
+  // nothing here ends the socket early — the close handler below reconnects on
+  // 515, which is the one WhatsApp asks for.
+  let pairingConfirmed = false;
   conn.ev.on("creds.update", () => {
-    if (handedOver || !conn.authState.creds.registered) return;
-    handedOver = true;
-    try { conn.end(); } catch (e) {}
-    setTimeout(() => {
-      connectToWhatsApp(phoneNumber, telegramUserId).catch((e) =>
-        console.error(`[!] Could not open ${phoneNumber} after pairing: ${e.message}`)
-      );
-    }, 1200);
+    const c = conn.authState.creds;
+    const meId = c && c.me && c.me.id ? String(c.me.id) : "";
+    if (!c || !c.registered || pairingConfirmed) return;
+    if (!/:\d+@/.test(meId)) return; // registered, but pair-success not in yet
+    pairingConfirmed = true;
+    console.log(`[+] Pairing accepted for ${phoneNumber} — device ${meId}`);
   });
 
   conn.ev.on("connection.update", async (update) => {
@@ -827,10 +830,11 @@ async function requestPairingCode(phoneNumber, telegramUserId, options = {}) {
         }
       });
     } else if (connection === "close") {
-      // A finished pairing is picked up by the handover above; reconnecting
-      // from here as well would open two sockets on the same credentials.
-      if (handedOver) return;
-      const shouldReconnect = lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut;
+      const code = lastDisconnect?.error?.output?.statusCode;
+      const shouldReconnect = code !== DisconnectReason.loggedOut;
+      // 515 is "restart required": WhatsApp's signal that the pairing (or a
+      // login) completed and the socket must be reopened with the new creds.
+      console.log(`[i] ${phoneNumber} pairing socket closed (code ${code ?? "?"})${shouldReconnect ? " — reconnecting" : " — logged out"}`);
       if (shouldReconnect) {
         connectToWhatsApp(phoneNumber, telegramUserId);
       } else {
