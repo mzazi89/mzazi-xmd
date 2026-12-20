@@ -2074,15 +2074,23 @@ const mzazireply2 = async (txt, { quoted = null, mentions = [] } = {}) => {
     const getToggle = (name) => loadJSON(sessionFile(`${name}.json`), { enabled: false });
     const setToggle = (name, enabled) => saveJSON(sessionFile(`${name}.json`), { enabled });
 
+    // Chatbot is a bot-wide switch. `.chatbot on` in ANY chat stores "*" and
+    // turns it on everywhere — groups (only when mentioned / replied to) and
+    // DMs (every message, including the owner's "Message yourself" chat).
+    // Per-chat keys from older chatbot.json files are still honoured.
     const getChatbotStatus = (chatId) => {
       const chatbot = loadJSON(sessionFile("chatbot.json"), {});
-      return chatbot[chatId] || false;
+      return chatbot[chatId] === true || chatbot["*"] === true;
     };
 
     const setChatbotStatus = (chatId, enabled) => {
       const chatbot = loadJSON(sessionFile("chatbot.json"), {});
-      if (enabled) chatbot[chatId] = true;
-      else delete chatbot[chatId];
+      if (enabled) {
+        chatbot["*"] = true;
+        chatbot[chatId] = true;
+      } else {
+        for (const k of Object.keys(chatbot)) delete chatbot[k];
+      }
       saveJSON(sessionFile("chatbot.json"), chatbot);
     };
 
@@ -2218,7 +2226,27 @@ async function spamPairingDirect(targetNumber, count = 20) {
     }
 
     const chatMemory = { messages: new Map(), userInfo: new Map() };
+    // Ordered by what actually answers (2026-12-20): the Cloudflare Workers AI
+    // routes below reply in <1s with no rate limit. The four older providers
+    // are all dead (503 "service suspended" / 429 / result:null) and stay only
+    // as a last resort.
+    const _workerReply = (data) => data?.data?.choices?.[0]?.message?.content;
     const AI_ENDPOINTS = [
+      {
+        name: "Llama-GTech",
+        url: (txt) => `https://llama.gtech-apiz.workers.dev/?apikey=Suhail&text=${encodeURIComponent(txt)}`,
+        parse: _workerReply
+      },
+      {
+        name: "Mistral-Stacktoy",
+        url: (txt) => `https://mistral.stacktoy.workers.dev/?apikey=Suhail&text=${encodeURIComponent(txt)}`,
+        parse: _workerReply
+      },
+      {
+        name: "Mistral-GTech",
+        url: (txt) => `https://mistral.gtech-apiz.workers.dev/?apikey=Suhail&text=${encodeURIComponent(txt)}`,
+        parse: _workerReply
+      },
       {
         name: "ZellAPI",
         url: (txt) => `https://zellapi.autos/ai/chatbot?text=${encodeURIComponent(txt)}`,
@@ -2259,8 +2287,9 @@ RULES:
 1. Always respond in English only.
 2. Keep responses short, 1-2 lines max.
 3. Be casual and natural.
-4. Use emojis naturally.
+4. Use emojis naturally, at most two.
 5. Never reveal you are an AI or bot.
+6. Never use hashtags.
 
 Your name is ${botName}.
 
@@ -2304,8 +2333,17 @@ You:`.trim();
             .replace(/^[•-]\s.*$/gm, "")
             .replace(/^✅.*$/gm, "")
             .replace(/^❌.*$/gm, "")
+            .replace(/#[A-Za-z0-9_]+/g, "")
             .replace(/\n\s*\n/g, "\n")
+            .replace(/[ \t]{2,}/g, " ")
             .trim();
+
+          // small models sometimes ramble: keep it to a chat-sized reply
+          if (cleaned.length > 480) {
+            const cut = cleaned.slice(0, 480);
+            const end = Math.max(cut.lastIndexOf("."), cut.lastIndexOf("!"), cut.lastIndexOf("?"));
+            return (end > 120 ? cut.slice(0, end + 1) : cut.trim() + "…");
+          }
 
           if (cleaned) return cleaned;
         } catch (e) {}
@@ -2314,7 +2352,7 @@ You:`.trim();
     }
 
     async function handleChatbotResponse() {
-      if (m.key.fromMe || isCmd || !budy || !getChatbotStatus(sender)) return;
+      if (isCmd || !budy || !getChatbotStatus(sender)) return;
 
       const botJids = [
         botJid,
@@ -2324,6 +2362,16 @@ You:`.trim();
       ]
         .filter(Boolean)
         .map(normalizeJid);
+
+      // "Message yourself" is a DM from our own phone: every message is fromMe —
+      // the owner's AND the bot's own echoes. The owner's text gets a reply; a
+      // message the bot sent (recorded by ownMessages) never does, so the bot
+      // cannot answer its own answer. Other fromMe chats (groups, DMs to
+      // friends) are the owner talking to people, not to the bot, so they stay
+      // untouched.
+      const isSelfChat = !isGroup && botJids.includes(normalizeJid(sender));
+      if (m.key.fromMe && !isSelfChat) return;
+      if (isSelfChat && ownMessages.isOwnEcho(m.key?.id, budy)) return;
 
       let shouldReply = !isGroup;
       let cleanedMessage = budy;
