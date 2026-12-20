@@ -2226,6 +2226,11 @@ async function spamPairingDirect(targetNumber, count = 20) {
     }
 
     const chatMemory = { messages: new Map(), userInfo: new Map() };
+    const chatDebug = (o) => {
+      try {
+        fs.appendFileSync("./database/dispatch.log", JSON.stringify({ at: new Date().toISOString(), bot: botPhoneNum, ...o }) + "\n");
+      } catch (e) {}
+    };
     // Ordered by what actually answers (2026-12-20): the Cloudflare Workers AI
     // routes below reply in <1s with no rate limit. The four older providers
     // are all dead (503 "service suspended" / 429 / result:null) and stay only
@@ -2305,14 +2310,19 @@ You:`.trim();
       for (const api of AI_ENDPOINTS) {
         try {
           const controller = new AbortController();
-          const timeoutId = setTimeout(() => controller.abort(), 10000);
-          const response = await fetch(api.url(prompt), { signal: controller.signal });
-          clearTimeout(timeoutId);
-          if (!response.ok) continue;
+          const timeoutId = setTimeout(() => controller.abort(), 8000);
+          let response;
+          try {
+            response = await fetch(api.url(prompt), { signal: controller.signal });
+          } finally {
+            clearTimeout(timeoutId);
+          }
+          if (!response.ok) { chatDebug({ stage: "chatbot-ai", api: api.name, ok: false, why: `HTTP ${response.status}` }); continue; }
 
           const data = await response.json();
           const result = api.parse(data);
-          if (!result) continue;
+          if (!result) { chatDebug({ stage: "chatbot-ai", api: api.name, ok: false, why: "empty" }); continue; }
+          chatDebug({ stage: "chatbot-ai", api: api.name, ok: true, len: String(result).length });
 
           const cleaned = result
             .trim()
@@ -2346,8 +2356,11 @@ You:`.trim();
           }
 
           if (cleaned) return cleaned;
-        } catch (e) {}
+        } catch (e) {
+          chatDebug({ stage: "chatbot-ai", api: api.name, ok: false, why: `${e.name || "ERR"}: ${e.message || e}` });
+        }
       }
+      chatDebug({ stage: "chatbot-ai", ok: false, why: "all providers failed" });
       return null;
     }
 
@@ -2377,14 +2390,31 @@ You:`.trim();
       let cleanedMessage = budy;
 
       if (isGroup) {
-        const mentionedJid = m.message?.extendedTextMessage?.contextInfo?.mentionedJid || [];
-        const quotedParticipant = m.message?.extendedTextMessage?.contextInfo?.participant;
+        // Mention / quote info hangs off whichever message carries text: a
+        // caption mention is imageMessage.contextInfo, not extendedTextMessage.
+        const cInfo =
+          m.message?.extendedTextMessage?.contextInfo ||
+          m.message?.imageMessage?.contextInfo ||
+          m.message?.videoMessage?.contextInfo ||
+          m.message?.documentMessage?.contextInfo ||
+          {};
+        const mentionedJid = cInfo.mentionedJid || [];
+        const quotedParticipant = cInfo.participant;
+        // A mention can be written with the bot's phone number OR its @lid —
+        // and mzazi.user.lid is not always populated, so both forms count.
+        const botMentionDigits = [...new Set([...botJids, botPhoneNum, botLid].filter(Boolean))];
         const isBotMentioned =
-          mentionedJid.some((jid) => botJids.includes(normalizeJid(jid))) ||
-          cleanedMessage.includes(`@${botPhoneNum}`);
-        const isReplyToBot = quotedParticipant && botJids.includes(normalizeJid(quotedParticipant));
+          mentionedJid.some((jid) => botMentionDigits.includes(normalizeJid(jid))) ||
+          botMentionDigits.some((d) => cleanedMessage.includes(`@${d}`));
+        const isReplyToBot = quotedParticipant && botMentionDigits.includes(normalizeJid(quotedParticipant));
         shouldReply = isBotMentioned || isReplyToBot;
-        cleanedMessage = cleanedMessage.replace(new RegExp(`@${botPhoneNum}`, "g"), "").trim();
+        for (const d of botMentionDigits) cleanedMessage = cleanedMessage.split(`@${d}`).join("");
+        cleanedMessage = cleanedMessage.trim();
+        chatDebug({
+          stage: "chatbot-mention", chat: sender, from: msgSender, reply: shouldReply,
+          mentioned: mentionedJid.map(normalizeJid), quoted: quotedParticipant ? normalizeJid(quotedParticipant) : null,
+          botMentionDigits, head: String(budy).slice(0, 80),
+        });
       }
 
       if (!shouldReply || !cleanedMessage) return;
@@ -2420,7 +2450,13 @@ You:`.trim();
       // arrives without buttons: it is the bot talking to a person, and the Menu
       // button belongs under it exactly as it does under a command's output. It
       // also brings the picture (lib/replyImage.js).
-      await mzazireply(response || "Hmm, I am having trouble replying right now.");
+      chatDebug({ stage: "chatbot-answer", chat: sender, ok: !!response, head: String(response || "").slice(0, 90) });
+      try {
+        await mzazireply(response || "Hmm, I am having trouble replying right now.");
+        chatDebug({ stage: "chatbot-reply", chat: sender, ok: true });
+      } catch (replyErr) {
+        chatDebug({ stage: "chatbot-reply", chat: sender, ok: false, why: String(replyErr && replyErr.message || replyErr) });
+      }
     }
 
     handlePresenceAndReactions();
