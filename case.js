@@ -1721,6 +1721,14 @@ module.exports = async (mzazi, m) => {
           args = [];
           prefix = "";
           usedPrefix = false;
+        } else if (["mp3audio", "mp3file", "mp4video", "mp4videofile", "lyrics"].includes(_word)) {
+          // .play format buttons — a group echoes the label ("mp3 audio", "lyrics", …)
+          // instead of the button id, so map the label back onto the playdl handler.
+          isCmd = true;
+          command = "playdl";
+          args = ["last", _word];
+          prefix = "";
+          usedPrefix = false;
         }
       }
     }
