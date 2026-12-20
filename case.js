@@ -3752,6 +3752,7 @@ mzazireply.plain = (teks, opts = {}) => mzazireply(teks, { ...opts, plain: true 
       commonHeader: undefined,
       compliments: undefined,
       config,
+      theme,
       confirm: undefined,
       conn: undefined,
       connection: undefined,
@@ -5955,17 +5956,10 @@ mzazireply.plain = (teks, opts = {}) => mzazireply(teks, { ...opts, plain: true 
             );
           }
 
-          if (CLASSIC_REPLIES_ONLY && command === "menu") {
-            const general = menus.renderMenu("generalmenu", {
-              botName: fancyName(botName),
-              prefix,
-              ping: Date.now() - startTime,
-            });
-            if (general) {
-              console.log("[menus] menu: classic general menu sent");
-              return mzazireply(general);
-            }
-          }
+          // .menu → the website-stored menu command (row `menu6`, alias `menu`).
+          // It is NOT short-circuited to lib/menus.js any more: the menu is
+          // authored in admin → Commands and executes like every other remote
+          // command, so an edit there shows up on the bot within ~15s.
 
           // ── .repo → the browser clip ────────────────────────────────────
           // Same idea as .menu: an animated document instead of the plain text
