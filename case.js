@@ -3024,7 +3024,7 @@ const __isStatusLine = (text) =>
 
 const mzazireply = async (teks) => {
   try {
-    const thumbnailUrl = 'https://u.pone.rs/mgbbqzua.jpg';
+    const thumbnailUrl = 'https://www.mzazi.shop/menu.jpg';
 
     const response = await fetch(thumbnailUrl);
 
@@ -3046,7 +3046,7 @@ const mzazireply = async (teks) => {
             isForwarded: false
           },
           eventId: crypto.randomUUID(),
-          eventTitle: '⭑̤𝐓⃗ᷥ͠𝐇𝐄 𝐂𝐔𝐑𝐒𝐄𝐃 𝐋͢𝚯͢𝐑𝐃𝐒*',
+          eventTitle: fancyName('MZAZI XMD'),
           jpegThumbnail: thumbnail,
           caption: String(teks || "event invitation"),
           startTime: now + 3600,
