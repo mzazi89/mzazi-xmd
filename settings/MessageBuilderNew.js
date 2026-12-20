@@ -2459,7 +2459,11 @@ addImageReels(imageItems = [], { id, replace, insertAt } = {}) {
                     botMetadata: {
                         messageDisclaimerText: this._title,
                         ...notif,
-                        verificationMetadata: AIRich.generateVerificationMetadata(),
+                        // NOTE: no verificationMetadata here. The placeholder proof (random bytes)
+                        // is always FAILED, and accounts with the unknown-sender masking prop
+                        // (ai_rich_response_unknown_sender_verification_masking_enabled) then
+                        // hide the whole card, leaving an empty forwarded bubble. Omitting it
+                        // leaves the status UNKNOWN, which that branch never masks.
                         botResponseId: this._botResponseId,
                     },
                 },
