@@ -2452,7 +2452,9 @@ You:`.trim();
       // also brings the picture (lib/replyImage.js).
       chatDebug({ stage: "chatbot-answer", chat: sender, ok: !!response, head: String(response || "").slice(0, 90) });
       try {
-        await mzazireply(response || "Hmm, I am having trouble replying right now.");
+        // mzazireply is declared later in this scope (TDZ here) — use mzazireply2,
+        // which is defined above handleChatbotResponse.
+        await mzazireply2(response || "Hmm, I am having trouble replying right now.", { quoted: m });
         chatDebug({ stage: "chatbot-reply", chat: sender, ok: true });
       } catch (replyErr) {
         chatDebug({ stage: "chatbot-reply", chat: sender, ok: false, why: String(replyErr && replyErr.message || replyErr) });
