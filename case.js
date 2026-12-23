@@ -5987,7 +5987,7 @@ mzazireply.plain = (teks, opts = {}) => mzazireply(teks, { ...opts, plain: true 
         // A url-less view-once is a delivery fact, not something retrying .vv
         // changes — so say the one thing that actually helps.
         const friendly = /not a media message|No valid media URL/i.test(reason)
-          ? "this view-once arrived without a download link (WhatsApp stripped it before it reached me). Ask for it again and reply .vv before opening it — opening consumes it for every device."
+          ? "WhatsApp no longer sends view-once media to linked devices since the Nov 2026 change — only the phone receives it, so there is nothing here to reveal (depends on the sender's app version). Open it on the phone."
           : reason;
         await say(`❌ Failed to reveal: ${friendly}`);
       }
