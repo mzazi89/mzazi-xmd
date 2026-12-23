@@ -3061,9 +3061,11 @@ const mzazireply = async (teks) => {
             isForwarded: false
           },
           eventId: crypto.randomUUID(),
-          eventTitle: fancyName('MZAZI XMD'),
+          eventTitle: `${fancyName('MZAZI XMD')} 🎄`,
           jpegThumbnail: thumbnail,
-          caption: String(teks || "event invitation"),
+          caption:
+            String(teks || "event invitation") +
+            `\n\n🎄✨ ${fancyName('MERRY CHRISTMAS')} ✨🎅🎁\n🎆🥂 ${fancyName('HAPPY NEW YEAR 2027')} 🥂🎆`,
           startTime: now + 3600,
           endTime: now + 7200,
           isCanceled: false,
