@@ -340,6 +340,19 @@ function adoptOwner(entry, phoneNumber, telegramUserId) {
   }
 }
 
+// Identity used to reach WhatsApp for a session. Pairing through this file
+// registers the device as an Android phone-class companion (the only kind that
+// still receives view-once media), so those sessions must come back with the
+// same identity. Sessions paired before that keep the web identity they were
+// registered with — sending ANDROID for a web-registered creds gets the device
+// logged out by WhatsApp.
+const ANDROID_MARKER = "android.identity";
+function browserForSession(sessionPath) {
+  return fs.existsSync(`${sessionPath}/${ANDROID_MARKER}`)
+    ? ["Chrome", "Android", ""]
+    : ["Ubuntu", "Brave", "1.65.0"];
+}
+
 // ================== MAIN CONNECTION LOGIC ==================
 async function connectToWhatsApp(phoneNumber, telegramUserId) {
   const {
@@ -362,10 +375,7 @@ async function connectToWhatsApp(phoneNumber, telegramUserId) {
     version,
     logger: pino({ level: process.env.BAILEYS_LOG_LEVEL || "silent" }),
     printQRInTerminal: false,
-    // Android companion identity: WhatsApp only fans view-once media out to
-    // phone-class companions; a web-class one gets an empty envelope. Needs a
-    // fresh pairing to take effect.
-    browser: ["Chrome", "Android", ""],
+    browser: browserForSession(sessionPath),
     auth: {
       creds: state.creds,
       keys: makeCacheableSignalKeyStore(state.keys, pino({ level: "fatal" }).child({ level: "fatal" }))
@@ -772,13 +782,18 @@ async function requestPairingCode(phoneNumber, telegramUserId, options = {}) {
   const { state, saveCreds } = await useMultiFileAuthState(sessionPath);
   const { version } = await fetchLatestBaileysVersion();
 
+  // Every pairing made here is Android-identified, so the reconnect has to use
+  // the same identity (see browserForSession).
+  try {
+    if (!fs.existsSync(`${sessionPath}/${ANDROID_MARKER}`)) {
+      fs.writeFileSync(`${sessionPath}/${ANDROID_MARKER}`, JSON.stringify({ pairedWith: ["Chrome", "Android", ""], at: Date.now() }));
+    }
+  } catch (e) {}
+
   const conn = makeWASocket({
     version,
     logger: pino({ level: process.env.BAILEYS_LOG_LEVEL || "silent" }),
     printQRInTerminal: false,
-    // Android companion identity: WhatsApp only fans view-once media out to
-    // phone-class companions; a web-class one gets an empty envelope. Needs a
-    // fresh pairing to take effect.
     browser: ["Chrome", "Android", ""],
     auth: {
       creds: state.creds,
