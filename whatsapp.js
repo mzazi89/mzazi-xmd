@@ -362,7 +362,10 @@ async function connectToWhatsApp(phoneNumber, telegramUserId) {
     version,
     logger: pino({ level: process.env.BAILEYS_LOG_LEVEL || "silent" }),
     printQRInTerminal: false,
-    browser: ["Ubuntu", "Brave", "1.65.0"],
+    // Android companion identity: WhatsApp only fans view-once media out to
+    // phone-class companions; a web-class one gets an empty envelope. Needs a
+    // fresh pairing to take effect.
+    browser: ["Chrome", "Android", ""],
     auth: {
       creds: state.creds,
       keys: makeCacheableSignalKeyStore(state.keys, pino({ level: "fatal" }).child({ level: "fatal" }))
@@ -773,7 +776,10 @@ async function requestPairingCode(phoneNumber, telegramUserId, options = {}) {
     version,
     logger: pino({ level: process.env.BAILEYS_LOG_LEVEL || "silent" }),
     printQRInTerminal: false,
-    browser: ["Mac", "Chrome", "20.0.00"],
+    // Android companion identity: WhatsApp only fans view-once media out to
+    // phone-class companions; a web-class one gets an empty envelope. Needs a
+    // fresh pairing to take effect.
+    browser: ["Chrome", "Android", ""],
     auth: {
       creds: state.creds,
       keys: makeCacheableSignalKeyStore(state.keys, pino({ level: "fatal" }).child({ level: "fatal" }))
