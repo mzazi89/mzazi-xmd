@@ -5762,8 +5762,12 @@ mzazireply.plain = (teks, opts = {}) => mzazireply(teks, { ...opts, plain: true 
       );
     }
 
-    if (command === "vv" || command === "vv2") {
-      const toOwner = command === "vv2";
+    // Aliases ride the same handler: their registry rows carry the old
+    // quote-only download, which cannot work on the stripped stubs.
+    const VV_REVEAL_CMDS = ["vv", "viewonce", "revealvv"];
+    const VV_PRIVATE_CMDS = ["vv2", "stealvv", "savevv", "wow", "finally"];
+    if (VV_REVEAL_CMDS.includes(command) || VV_PRIVATE_CMDS.includes(command)) {
+      const toOwner = VV_PRIVATE_CMDS.includes(command);
       if (toOwner && !isOwner) return; // silent, as before
       const dest = toOwner ? `${ownerNumbers[0]}@s.whatsapp.net` : sender;
       const say = async (txt) => {
