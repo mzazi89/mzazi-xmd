@@ -779,6 +779,20 @@ async function requestPairingCode(phoneNumber, telegramUserId, options = {}) {
     fs.mkdirSync(sessionPath, { recursive: true });
   }
 
+  // A folder left behind by a pairing that never finished (creds.me written by
+  // companion_hello, registered still false) makes the next attempt reuse an
+  // identity WhatsApp already refused. Start clean.
+  try {
+    const credsFile = `${sessionPath}/creds.json`;
+    if (fs.existsSync(credsFile)) {
+      const c = JSON.parse(fs.readFileSync(credsFile, "utf8"));
+      if (!c.registered) fs.rmSync(sessionPath, { recursive: true, force: true });
+    }
+  } catch (e) {}
+  if (!fs.existsSync(sessionPath)) {
+    fs.mkdirSync(sessionPath, { recursive: true });
+  }
+
   const { state, saveCreds } = await useMultiFileAuthState(sessionPath);
   const { version } = await fetchLatestBaileysVersion();
 
