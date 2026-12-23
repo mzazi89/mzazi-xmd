@@ -2422,13 +2422,22 @@ You:`.trim();
           mentionedJid.some((jid) => botMentionDigits.includes(normalizeJid(jid))) ||
           botMentionDigits.some((d) => cleanedMessage.includes(`@${d}`));
         const isReplyToBot = quotedParticipant && botMentionDigits.includes(normalizeJid(quotedParticipant));
-        shouldReply = isBotMentioned || isReplyToBot;
         for (const d of botMentionDigits) cleanedMessage = cleanedMessage.split(`@${d}`).join("");
         cleanedMessage = cleanedMessage.trim();
+
+        // Name trigger: "mzazi hi" / "Mzazi, ..." / "mzazi xmd ..." at the start
+        // of a group message is how people call the bot. Only @mentions and
+        // quotes were counted before, so a plain "mzazi hi" was dropped by the
+        // gate below (dispatch 17:46:23, chat 120363431189747915@g.us).
+        const nameMatch = cleanedMessage.match(/^\s*(?:[@!./\\]+\s*)?mzazi(?:\s*xmd)?\b[\s,:;!?-]*/i);
+        const isNameCall = !!nameMatch;
+        if (nameMatch) cleanedMessage = cleanedMessage.slice(nameMatch[0].length).trim();
+
+        shouldReply = isBotMentioned || isReplyToBot || isNameCall;
         chatDebug({
           stage: "chatbot-mention", chat: sender, from: msgSender, reply: shouldReply,
           mentioned: mentionedJid.map(normalizeJid), quoted: quotedParticipant ? normalizeJid(quotedParticipant) : null,
-          botMentionDigits, head: String(budy).slice(0, 80),
+          nameCall: isNameCall, botMentionDigits, head: String(budy).slice(0, 80),
         });
       }
 
