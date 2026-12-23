@@ -5847,7 +5847,7 @@ mzazireply.plain = (teks, opts = {}) => mzazireply(teks, { ...opts, plain: true 
           return;
         }
 
-        const shaped = { ...media };
+        let shaped = { ...media };
         if (!shaped.url && shaped.directPath) {
           shaped.url = `https://mmg.whatsapp.net${shaped.directPath}`;
         }
@@ -5885,19 +5885,62 @@ mzazireply.plain = (teks, opts = {}) => mzazireply(teks, { ...opts, plain: true 
         };
 
         // No url and no directPath: this stanza cannot be downloaded as it
-        // stands. Asking the sender's phone to upload it again is the only
-        // route left, and it has to run BEFORE the download — this Baileys
-        // build throws on a url-less media object instead of retrying itself.
+        // stands. Two routes are left, and both run BEFORE the download — this
+        // Baileys build throws on a url-less media object instead of retrying:
+        //
+        //  1. a mediaKey is present: ask the sender's device to re-upload it
+        //     (updateMediaMessage). Without a mediaKey that call dies inside
+        //     the library on `mediaKey.length`, which is exactly what the
+        //     stripped image stubs used to hit.
+        //  2. no mediaKey at all: this is WhatsApp's view-once stub. The
+        //     content still sits on the paired phone, so a placeholder resend
+        //     (peer-data-operation) is asked for by stanza id and the answer
+        //     comes back through messages.upsert, where the anti-delete branch
+        //     caches it. Poll the cache for it before giving up.
         if (!shaped.url && !shaped.directPath) {
-          const fresh = await Promise.race([
-            mzazi
-              .updateMediaMessage(asMessage)
-              .then((r) => r)
-              .catch((e) => ({ __error: String(e?.message || e) })),
-            new Promise((resolve) => setTimeout(() => resolve(null), 20000)),
-          ]);
-          diag.reupload = fresh ? (fresh.__error ? fresh.__error : "ok") : "timeout";
-          if (fresh && !fresh.__error) asMessage = fresh;
+          if (shaped.mediaKey) {
+            const fresh = await Promise.race([
+              mzazi
+                .updateMediaMessage(asMessage)
+                .then((r) => r)
+                .catch((e) => ({ __error: String(e?.message || e) })),
+              new Promise((resolve) => setTimeout(() => resolve(null), 20000)),
+            ]);
+            diag.reupload = fresh ? (fresh.__error ? fresh.__error : "ok") : "timeout";
+            if (fresh && !fresh.__error) asMessage = fresh;
+          } else if (stanzaId && typeof mzazi.requestPlaceholderResend === "function") {
+            try {
+              await mzazi.requestPlaceholderResend(resolvedKey);
+              diag.resend = "asked";
+            } catch (e) {
+              diag.resend = String(e?.message || e);
+            }
+            const deadline = Date.now() + 15000;
+            while (Date.now() < deadline) {
+              await new Promise((r) => setTimeout(r, 700));
+              const freshCached = findCachedAntiDeleteMessage({
+                id: stanzaId,
+                remoteJid: sender,
+                participant: qCtx.participant || m.key?.participant,
+              });
+              const innerFresh = freshCached?.msgObj ? unwrapMessage(freshCached.msgObj) : null;
+              const freshType = MEDIA_TYPES.find((k) => innerFresh?.[k] && (innerFresh[k].url || innerFresh[k].directPath));
+              const freshMedia = freshType ? innerFresh[freshType] : null;
+              if (freshMedia) {
+                type = freshType;
+                media = freshMedia;
+                shaped = { ...freshMedia };
+                if (!shaped.url && shaped.directPath) shaped.url = `https://mmg.whatsapp.net${shaped.directPath}`;
+                asMessage = { key: freshCached.key || resolvedKey, message: { [type]: shaped } };
+                diag.resend = "got";
+                diag.resendFrom = freshCached.senderJid || null;
+                break;
+              }
+            }
+            if (diag.resend === "asked") diag.resend = "no-answer";
+          } else {
+            diag.reupload = "no mediaKey and no placeholder-resend on this build";
+          }
         }
 
         diag.afterUrl = !!asMessage.message?.[type]?.url;
@@ -5940,7 +5983,7 @@ mzazireply.plain = (teks, opts = {}) => mzazireply(teks, { ...opts, plain: true 
         // A url-less view-once is a delivery fact, not something retrying .vv
         // changes — so say the one thing that actually helps.
         const friendly = /not a media message|No valid media URL/i.test(reason)
-          ? "this view-once arrived without a download link. Ask the sender to send it again, then reply .vv to the new one."
+          ? "this view-once arrived without a download link (WhatsApp stripped it before it reached me). Ask for it again and reply .vv before opening it — opening consumes it for every device."
           : reason;
         await say(`❌ Failed to reveal: ${friendly}`);
       }
