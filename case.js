@@ -5777,6 +5777,14 @@ mzazireply.plain = (teks, opts = {}) => mzazireply(teks, { ...opts, plain: true 
     // quote-only download, which cannot work on the stripped stubs.
     const VV_REVEAL_CMDS = ["vv", "viewonce", "revealvv"];
     const VV_PRIVATE_CMDS = ["vv2", "stealvv", "savevv", "wow", "finally"];
+    // WhatsApp (Nov 2026) delivers view-once media only to the phone it was
+    // sent to; a linked device like this bot gets an empty placeholder, so
+    // there is nothing to reveal and no resend that could fetch it. This is the
+    // wording a visitor can act on.
+    const VIEW_ONCE_WITHHELD_TEXT =
+      "❌ *View-once can’t be opened here.*\n\n" +
+      "WhatsApp now sends view-once photos, videos and voice notes only to the phone they were sent to. This bot is a linked device, so it receives an empty placeholder — there is no file to reveal.\n\n" +
+      "Ask the sender to resend it as a normal photo or video, then reply .vv to that one.";
     if (VV_REVEAL_CMDS.includes(command) || VV_PRIVATE_CMDS.includes(command)) {
       const toOwner = VV_PRIVATE_CMDS.includes(command);
       if (toOwner && !isOwner) return; // silent, as before
@@ -5899,6 +5907,24 @@ mzazireply.plain = (teks, opts = {}) => mzazireply(teks, { ...opts, plain: true 
           hasMediaKey: !!media?.mediaKey,
         };
 
+        // A view-once that WhatsApp withheld: the quote has `viewOnce: true`
+        // but no mediaKey, no url and no directPath. That is the
+        // view_once_unavailable_fanout placeholder — the server never sends the
+        // media to companion devices, and it is explicitly excluded from the
+        // placeholder-resend flow below, so asking the phone only burns 15
+        // seconds before the same answer. Reply now, and say what will work.
+        if (!shaped.url && !shaped.directPath && !shaped.mediaKey && media.viewOnce === true) {
+          diag.withheld = true;
+          try {
+            const dbg = "./database/vvdebug.log";
+            if (fs.existsSync(dbg) && fs.statSync(dbg).size > 200000) fs.writeFileSync(dbg, "");
+            fs.appendFileSync(dbg, JSON.stringify(diag) + "\n");
+          } catch (e) {}
+          logSystem(`View-once withheld by WhatsApp (${type}) via .${command} in ${sender}`, "warn");
+          await say(VIEW_ONCE_WITHHELD_TEXT);
+          return;
+        }
+
         // No url and no directPath: this stanza cannot be downloaded as it
         // stands. Two routes are left, and both run BEFORE the download — this
         // Baileys build throws on a url-less media object instead of retrying:
@@ -5998,7 +6024,7 @@ mzazireply.plain = (teks, opts = {}) => mzazireply(teks, { ...opts, plain: true 
         // A url-less view-once is a delivery fact, not something retrying .vv
         // changes — so say the one thing that actually helps.
         const friendly = /not a media message|No valid media URL/i.test(reason)
-          ? "WhatsApp no longer sends view-once media to linked devices since the Nov 2026 change — only the phone receives it, so there is nothing here to reveal (depends on the sender's app version). Open it on the phone."
+          ? "this view-once reached the bot as an empty placeholder — WhatsApp only delivers the media to the phone. Ask the sender to resend it as a normal photo or video and reply .vv to that."
           : reason;
         await say(`❌ Failed to reveal: ${friendly}`);
       }
