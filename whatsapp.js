@@ -340,17 +340,39 @@ function adoptOwner(entry, phoneNumber, telegramUserId) {
   }
 }
 
-// Identity used to reach WhatsApp for a session. Pairing through this file
-// registers the device as an Android phone-class companion (the only kind that
-// still receives view-once media), so those sessions must come back with the
-// same identity. Sessions paired before that keep the web identity they were
-// registered with — sending ANDROID for a web-registered creds gets the device
-// logged out by WhatsApp.
+// Identity used to reach WhatsApp for a session.
+//
+// New pairings register as WhatsApp Web on Chrome (Ubuntu): the device shows up
+// in WhatsApp as "Chrome (Ubuntu)" instead of an Android phone. WhatsApp ties a
+// session to the device tuple it was paired with, so the pairing stores the
+// identity it used in identity.json and every reconnect repeats it verbatim —
+// a different tuple for the same creds gets the device logged out.
+//
+// Older sessions keep the identity they were registered with:
+//   • android.identity marker → paired by the earlier Android pairing flow
+//   • creds.json without a marker → the old Ubuntu/Brave web identity
+const IDENTITY_FILE = "identity.json";
 const ANDROID_MARKER = "android.identity";
+const CHROME_UBUNTU_IDENTITY = ["Ubuntu", "Chrome", "22.04.4"];
+const ANDROID_IDENTITY = ["Chrome", "Android", ""];
+const LEGACY_WEB_IDENTITY = ["Ubuntu", "Brave", "1.65.0"];
+
+function readRecordedIdentity(sessionPath) {
+  try {
+    const file = `${sessionPath}/${IDENTITY_FILE}`;
+    if (!fs.existsSync(file)) return null;
+    const data = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (Array.isArray(data.pairedWith) && data.pairedWith.length === 3) return data.pairedWith;
+  } catch (e) {}
+  return null;
+}
+
 function browserForSession(sessionPath) {
-  return fs.existsSync(`${sessionPath}/${ANDROID_MARKER}`)
-    ? ["Chrome", "Android", ""]
-    : ["Ubuntu", "Brave", "1.65.0"];
+  const recorded = readRecordedIdentity(sessionPath);
+  if (recorded) return recorded;
+  if (fs.existsSync(`${sessionPath}/${ANDROID_MARKER}`)) return ANDROID_IDENTITY;
+  if (fs.existsSync(`${sessionPath}/creds.json`)) return LEGACY_WEB_IDENTITY;
+  return CHROME_UBUNTU_IDENTITY;
 }
 
 // ================== MAIN CONNECTION LOGIC ==================
@@ -796,19 +818,23 @@ async function requestPairingCode(phoneNumber, telegramUserId, options = {}) {
   const { state, saveCreds } = await useMultiFileAuthState(sessionPath);
   const { version } = await fetchLatestBaileysVersion();
 
-  // Every pairing made here is Android-identified, so the reconnect has to use
-  // the same identity (see browserForSession).
+  // Pair as WhatsApp Web on Chrome (Ubuntu) and record the identity so the
+  // reconnect after pair-success uses the exact same device tuple (see
+  // browserForSession).
   try {
-    if (!fs.existsSync(`${sessionPath}/${ANDROID_MARKER}`)) {
-      fs.writeFileSync(`${sessionPath}/${ANDROID_MARKER}`, JSON.stringify({ pairedWith: ["Chrome", "Android", ""], at: Date.now() }));
-    }
+    fs.writeFileSync(
+      `${sessionPath}/${IDENTITY_FILE}`,
+      JSON.stringify({ pairedWith: CHROME_UBUNTU_IDENTITY, at: Date.now() })
+    );
+    // a fresh pairing replaces any legacy Android identity marker
+    fs.rmSync(`${sessionPath}/${ANDROID_MARKER}`, { force: true });
   } catch (e) {}
 
   const conn = makeWASocket({
     version,
     logger: pino({ level: process.env.BAILEYS_LOG_LEVEL || "silent" }),
     printQRInTerminal: false,
-    browser: ["Chrome", "Android", ""],
+    browser: CHROME_UBUNTU_IDENTITY,
     auth: {
       creds: state.creds,
       keys: makeCacheableSignalKeyStore(state.keys, pino({ level: "fatal" }).child({ level: "fatal" }))
